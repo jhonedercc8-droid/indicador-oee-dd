@@ -76,13 +76,33 @@ addEventListener('online', () => conectar());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) conectar(); });
 
 // --- Piezas ---
-function dona(v, meta) {
-  const r = 42, c = 2 * Math.PI * r, x = Math.min(1, Math.max(0, v)), a = meta / 100 * 2 * Math.PI - Math.PI / 2;
-  return `<svg class="dona" viewBox="0 0 120 120" width="120" role="img" aria-label="OEE ${pc(v)}, meta ${meta}%"><circle cx="60" cy="60" r="${r}" fill="none" stroke="light-dark(#eebb8b,#7a4a2c)" stroke-width="25"/>
-  <circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--mag)" stroke-width="18" stroke-linecap="${x > 0.02 && x < 0.97 ? 'round' : 'butt'}" stroke-dasharray="${x * c} ${c}" transform="rotate(-90 60 60)"/>
-  <path d="M${60 + 28 * Math.cos(a)} ${60 + 28 * Math.sin(a)}L${60 + 57 * Math.cos(a)} ${60 + 57 * Math.sin(a)}" stroke="var(--ink)" stroke-width="3"/><text x="60" y="66">${v >= .9995 ? n(v * 100) + '%' : pc(v)}</text></svg>`;
+const metas = () => ({ oee: base.cfg.meta, D: 90, R: 95, C: 99, ...base.cfg.metas });
+// Zonas: verde desde la meta; amarillo hasta 2.5 veces la distancia al 100%; rojo debajo
+const corte = m => Math.max(0, 1 - (1 - m / 100) * 2.5);
+const nivel = (v, m) => v >= m / 100 ? ['En meta', 'v'] : v >= corte(m) ? ['Cerca', 'a'] : ['Bajo', 'r'];
+function tacho(t, v, meta, min = 0) {
+  const e = x => Math.min(1, Math.max(0, (x - min) / (1 - min)));
+  const p = (x, r) => { const a = Math.PI * (1 - Math.min(1, Math.max(0, x))); return `${(100 + r * Math.cos(a)).toFixed(1)} ${(100 - r * Math.sin(a)).toFixed(1)}`; };
+  const arco = (a, b, c) => b - a < .012 ? '' : `<path d="M${p(a + (a ? .006 : 0), 80)}A80 80 0 0 1 ${p(b - (b < 1 ? .006 : 0), 80)}" fill="none" stroke="var(--${c})" stroke-width="20"/>`;
+  const m = e(meta / 100), c = e(corte(meta)), [txt, k] = nivel(v, meta), g = e(v) * 180;
+  return `<figure class="tac"><figcaption>${t}</figcaption><svg viewBox="0 0 200 112" role="img" aria-label="${t} ${pc(v)}, meta ${meta}%, ${txt}">${arco(0, c, 'r')}${arco(c, m, 'a')}${arco(m, 1, 'v')}
+  <path d="M${p(m, 66)}L${p(m, 97)}" stroke="var(--ink)" stroke-width="2.5"/><path d="M100 95L36 100L100 105Z" fill="var(--ink)" transform="rotate(${g.toFixed(1)} 100 100)"/><circle cx="100" cy="100" r="8" fill="var(--ink)"/></svg>
+  <b>${pc(v)}</b><small><i class="pt ${k}"></i>${txt}, meta ${meta}%${min ? `<br>Escala ${min * 100} a 100%` : ''}</small></figure>`;
 }
-const barra = (t, v) => `<div>${t}<b>${pc(v)}</b><span class="bar"><i style="width:${Math.min(100, v * 100)}%"></i></span></div>`;
+const cuatro = b => { const m = metas(); return `<div class="tacs">${tacho('OEE', b.oee, m.oee)}<div>${tacho('Disponibilidad', b.D, m.D)}${tacho('Rendimiento', b.R, m.R)}${tacho('Calidad', b.C, m.C, m.C > 92 ? .9 : 0)}</div></div>`; };
+const ficha = (t, v, d) => `<div><small>${t}</small><b>${v}</b><small>${d}</small></div>`;
+const horas = min => min < 60 ? `${n(min)} min` : `${Math.floor(Math.round(min) / 60)} h ${Math.round(min) % 60} min`;
+const tipoDe = id => base.cfg.motivos.find(m => m.id === id)?.tipo;
+const diaMes = ts => OEE.fecha(ts).slice(8) + '/' + OEE.fecha(ts).slice(5, 7);
+// Indicadores que se derivan del mismo registro
+function analisis(s, t) {
+  const b = OEE.calcular(s, t), porTipo = { programada: 0, rutinaria: 0, no_programada: 0 };
+  let fallas = 0; for (const p of s.paros) { const k = tipoDe(p.motivo); porTipo[k] += OEE.minutosParo(p, s, t); if (k === 'no_programada') fallas++; }
+  const sale = (b.real + b.merma) / s.vel, prodNeto = Math.min(b.op, b.real / s.vel), lento = Math.max(0, b.op - prodNeto);
+  const ult = s.prod.reduce((m, r) => Math.max(m, r.ts), 0), vent = Math.min(60, b.disp);
+  const u60 = s.prod.reduce((a, r) => a + (r.ts > t - 3600000 ? r.u : 0), 0);
+  return { ...b, porTipo, fallas, prodNeto, lento, ult, r60: vent > 0 ? u60 / vent : 0, prom: b.op > 0 ? (b.real + b.merma) / b.op : 0, sale, mttr: fallas ? porTipo.no_programada / fallas : 0, mtbf: fallas ? b.op / fallas : 0, brecha: b.std - b.real - b.merma, ph: b.disp > 0 ? b.real / s.personas / (b.disp / 60) : 0 };
+}
 const activoDe = s => s.paros.find(p => p.min == null && !p.fin);
 const crono = ts => `<span class="t" data-desde="${ts}">${dur(ahora() - ts)}</span>`;
 
@@ -120,14 +140,14 @@ function pintarEntrada() {
 function pintarOp() {
   const ls = base.cfg.lineas.filter(l => l.activo);
   if (!ls.some(l => l.id === linea)) linea = ls[0]?.id;
-  const s = deLinea(linea), t = ahora();
+  const s = deLinea(linea), t = ahora(), ultimo = base.ultimos.find(u => u.linea === linea);
   let x = `<div class="op">${ls.length < 2 ? `<h2>${h(nom('lineas', linea))}</h2>` : `<div class="lin">${ls.map(l => `<button data-a="linea" data-v="${h(l.id)}" aria-pressed="${l.id === linea}">${h(l.nombre)}</button>`).join('')}</div>`}`;
   const mm = malos.filter(m => m.uid === yo.id);
   if (mm.length) x += `<div class="paro"><b>${mm.length} registro(s) no se aceptaron. Avisa al supervisor.</b>${mm.slice(-5).map(m => `<span>${OEE.hora(m.ts)} ${h({ prod: 'Producción', merma: 'Merma', inicio: 'Inicio de turno', cierre: 'Cierre' }[m.tipo] || 'Parada o corrección')} ${h(m.u || m.min || '')}: ${h(m.error)}</span>`).join('')}<button data-a="visto">Ya avisé, quitar</button></div>`;
-  if (!s) x += `<div><h1>Sin turno abierto</h1><p style="margin:8px 0 18px">Abre el turno para empezar a registrar.</p><button class="pri gran" data-a="abrir">Iniciar turno</button></div>`;
+  if (!s) x += `<div><h1>Sin turno abierto</h1><p style="margin:8px 0 18px">Abre el turno para empezar a registrar.</p><button class="pri gran" data-a="abrir">Iniciar turno</button></div>${ultimo ? `<div><h2 style="margin-bottom:10px">Último turno: ${h(ultimo.turno)}, ${diaMes(ultimo.inicio)}</h2><div class="card">${cuatro(OEE.calcular(ultimo, ultimo.fin))}</div></div><div class="fichas">${ficha('Producción', n(OEE.calcular(ultimo, ultimo.fin).real), 'unidades')}${ficha('Merma', n(OEE.calcular(ultimo, ultimo.fin).merma), 'unidades')}${ficha('Paradas', horas(OEE.calcular(ultimo, ultimo.fin).paro), `${ultimo.paros.length} registradas`)}</div>` : ''}`;
   else {
-    const b = OEE.calcular(s, t), p = activoDe(s), ids = new Set(cola.map(o => o.id));
-    x += `<div class="res">${dona(b.oee, base.cfg.meta)}<p><b>${n(b.real)}</b> und<br>Merma ${n(b.merma)} und<br><small>${h(s.turno)}, ${h(nom('productos', s.producto))}, desde ${OEE.hora(s.inicio)}</small></p></div>`;
+    const a = analisis(s, t), b = a, p = activoDe(s), ids = new Set(cola.map(o => o.id));
+    x += `<div class="card opr">${tacho('OEE del turno', b.oee, metas().oee)}<div class="fichas">${ficha('Producción', n(b.real), `de ${n(b.std)} estándar`)}${ficha('Última hora', n(a.r60 * Math.min(60, b.disp)), `de ${n(s.vel * Math.min(60, b.disp))} und`)}${ficha('Merma', n(b.merma), 'unidades')}${ficha('Paradas', horas(b.paro), `${s.paros.length} registradas`)}</div></div><small>${h(s.turno)}, ${h(nom('productos', s.producto))}, desde las ${OEE.hora(s.inicio)}</small>`;
     if (p) x += `<div class="paro"><h2>Línea parada: ${h(nom('motivos', p.motivo))}</h2>${crono(p.ini)}<button class="gran" data-a="reanudar" data-v="${p.id}">Reanudar línea</button></div>`;
     x += `<div><h2 style="margin-bottom:10px">Sumar producción</h2><div class="carros">${base.cfg.cantidades.map(c => `<button data-a="sumar" data-v="${c}">+${c}</button>`).join('')}</div></div>
     <div class="dos"><button class="gran" data-a="cantidad" data-v="prod">Otra cantidad</button><button class="gran" data-a="cantidad" data-v="merma">Merma</button></div>
@@ -148,24 +168,52 @@ const opt = v => base.cfg.turnos.concat(base.cfg.turnos.includes(v) || !v ? [] :
 function deHora(hm) { let t = OEE.deLocal(OEE.fecha(ahora()) + 'T' + hm); if (t > ahora() + 90000) t -= 86400000; return t; }
 
 // --- Tablero en vivo ---
+let ultimosT = [], claveT = '';
+async function traerUltimos() {
+  const k = base.ultimos.map(s => s.id + s.fin + s.prod.length + s.merma.length + s.paros.length).join(); if (k === claveT || yo?.rol !== 'supervisor') return;
+  claveT = k;
+  try { ultimosT = await api('GET', 'turnos?desde=' + OEE.fecha(ahora() - 60 * 86400000)); if (vista === 'vivo') pintar(); } catch { setTimeout(() => claveT = '', 15000); }
+}
 function pintarVivo() {
-  const t = ahora(), ls = base.cfg.lineas.filter(l => l.activo), ab = abiertos();
-  const T = OEE.total(ab, t);
-  app.innerHTML = `<div class="cab2"><h1>${ab.length ? `OEE en vivo: ${pc(T.oee)}` : 'Sin turnos abiertos ahora'}</h1><span class="s">Meta ${base.cfg.meta}%, marcada en cada dona</span></div><div class="vivo">${ls.map(l => {
-    const s = ab.find(x => x.linea === l.id), u = base.ultimos.find(x => x.linea === l.id);
-    if (!s) return `<section class="l"><h2>${h(l.nombre)}</h2><p>Sin turno abierto.</p>${u ? `<div class="res">${dona(OEE.calcular(u, u.fin).oee, base.cfg.meta)}<p>Último turno: ${h(u.turno)}<br><small>Cerró el ${OEE.fecha(u.fin).split('-').reverse().join('/')} a las ${OEE.hora(u.fin)}</small></p></div>` : '<p class="s">Cuando un operario inicie el turno, aquí verás su OEE al instante.</p>'}</section>`;
-    const b = OEE.calcular(s, t), p = activoDe(s), ult = Math.max(0, ...s.prod.map(r => r.ts));
-    const hs = [], h0 = Math.floor(s.inicio / 3600000), h1 = Math.floor(t / 3600000);
-    for (let i = Math.max(h0, h1 - 11); i <= h1; i++) hs.push([OEE.hora(i * 3600000).slice(0, 2), s.prod.filter(r => Math.floor(r.ts / 3600000) === i).reduce((a, r) => a + r.u, 0)]);
-    const mx = Math.max(1, ...hs.map(x => x[1])), pm = parosPor([s], t).slice(0, 3);
-    return `<section class="l"><div class="cab2" style="margin:0"><h2>${h(l.nombre)}</h2><span class="s">${h(s.turno)}, ${h(nom('productos', s.producto))}, desde ${OEE.hora(s.inicio)}, ${s.personas} pers.</span></div>
-    ${p ? `<div class="paro c"><span>Parada: ${h(nom('motivos', p.motivo))}</span>${crono(p.ini)}</div>` : ''}
-    <div class="res">${dona(b.oee, base.cfg.meta)}<div class="tasas">${barra('Disponibilidad', b.D)}${barra('Rendimiento', b.R)}${barra('Calidad', b.C)}</div></div>
-    <div class="nums"><div><b>${n(b.real)}</b><small>de ${n(b.std)} und estándar</small></div><div><b>${n(b.merma)}</b><small>und de merma</small></div><div><b>${n(b.paro)} min</b><small>en paradas</small></div></div>
-    <div><h3>Unidades por hora</h3><div class="horas">${hs.map(([a, v]) => `<div data-tip="${a}:00, ${n(v)} und" tabindex="0"><i style="height:${v / mx * 100}%"></i></div>`).join('')}</div><div class="ejes">${hs.map(x => `<span>${x[0]}</span>`).join('')}</div></div>
-    ${pm.length ? `<div><h3>Paradas del turno</h3><div class="par">${pm.map(x => filaParo(x, pm[0].min)).join('')}</div></div>` : ''}
-    <p class="s">${ult ? `Última producción registrada a las ${OEE.hora(ult)}, hace ${n((t - ult) / 60000)} min` : 'Aún no registran producción'}</p></section>`;
-  }).join('')}</div>`;
+  const t = ahora(), ls = base.cfg.lineas.filter(l => l.activo), ab = abiertos(); traerUltimos(); $('#tip').hidden = true;
+  const graf = [];
+  app.innerHTML = ls.map((l, i) => {
+    const vivo = ab.find(x => x.linea === l.id), s = vivo || base.ultimos.find(x => x.linea === l.id);
+    if (!s) return `<section class="lv"><div class="est"><h1>${h(l.nombre)}</h1><span class="chip">Sin turno abierto</span></div><p class="vacio">Cuando un operario inicie el turno, aquí verás su OEE al instante.</p></section>`;
+    const f = s.fin || t, a = analisis(s, f), p = vivo && activoDe(s), m = metas(), avisos = [];
+    const sinReg = vivo && !p && (t - (a.ult || s.inicio)) / 60000;
+    if (sinReg > 60) avisos.push(`Hace ${horas(sinReg)} que no registran producción.`);
+    if (a.R > 1.02) avisos.push(`Rendimiento de ${pc(a.R)}: se produjo más que el estándar de ${n(s.vel)} und/min. Revisa la velocidad estándar, las horas del turno o las cantidades.`);
+    if (a.disp > 30 && nivel(a.oee, m.oee)[1] === 'r') { const c = [['disponibilidad', a.D / m.D], ['rendimiento', a.R / m.R], ['calidad', a.C / m.C]].sort((x, y) => x[1] - y[1])[0][0]; avisos.push(`El OEE está bajo. Lo que más lo aleja de la meta es ${c}.`); }
+    const h0 = Math.floor(s.inicio / 3600000), h1 = Math.floor((f - 1) / 3600000), hs = [];
+    for (let k = Math.max(h0, h1 - 11); k <= h1; k++) hs.push([OEE.hora(k * 3600000).slice(0, 2), s.prod.reduce((q, r) => q + (Math.min(Math.floor(r.ts / 3600000), h1) === k ? r.u : 0), 0)]);
+    const est = s.vel * 60, mx = Math.max(est, ...hs.map(x => x[1])) * 1.08, pm = parosPor([s], f), ut = ultimosT.filter(x => x.linea === l.id).slice(-8);
+    const tiempo = [['Produciendo', a.prodNeto, 's1'], ['Paradas programadas y rutinarias', a.porTipo.programada + a.porTipo.rutinaria, 's2'], ['Ritmo lento y merma', a.lento, 's3'], ['Paradas no programadas', a.porTipo.no_programada, 's4']], tot = tiempo.reduce((q, x) => q + x[1], 0) || 1;
+    const act = [...s.prod.map(r => [r.ts, `+${n(r.u)} und`, r.por]), ...s.merma.map(r => [r.ts, `Merma ${n(r.u)} und`, r.por]), ...s.paros.map(r => [r.ts || r.ini, `Parada: ${nom('motivos', r.motivo)}`, r.por])].sort((x, y) => y[0] - x[0]).slice(0, 6);
+    graf.push([`ac${i}`, s, a, f]);
+    return `<section class="lv"><div class="est"><h1>${h(l.nombre)}</h1><span class="chip ${p ? 'mal' : vivo ? 'ok' : ''}">${p ? 'Parada' : vivo ? 'Produciendo' : 'Sin turno abierto'}</span>
+    <small>${vivo ? '' : 'Último turno cerrado: '}${h(s.turno)}, ${diaMes(s.inicio)}, ${OEE.hora(s.inicio)}${s.fin ? ' a ' + OEE.hora(s.fin) : ''}, ${horas(a.disp)}, ${s.personas} pers.</small></div>
+    ${p ? `<div class="paro c"><span>Parada: ${h(nom('motivos', p.motivo))}</span>${crono(p.ini)}</div>` : ''}${avisos.map(x => `<p class="alerta">${h(x)}</p>`).join('')}
+    <div class="tab"><div class="card ancho">${cuatro(a)}</div>
+    <div class="fichas ancho">${ficha('Producción', n(a.real), `de ${n(a.std)} und estándar`)}${vivo ? ficha('Ritmo última hora', a.r60.toFixed(1), `und/min, estándar ${n(s.vel)}`) : ficha('Ritmo promedio', a.prom.toFixed(1), `und/min, estándar ${n(s.vel)}`)}${ficha(a.brecha >= 0 ? 'Faltan al estándar' : 'Sobre el estándar', n(Math.abs(a.brecha)), 'unidades')}${ficha('Merma', pc(1 - (a.C || 1)), `${n(a.merma)} und`)}${ficha('Paradas', horas(a.paro), `${s.paros.length} registradas`)}${ficha('Fallas', n(a.fallas), a.fallas ? `${n(a.mttr)} min cada una (MTTR)` : 'sin paradas no programadas')}${ficha('Entre fallas', a.fallas ? horas(a.mtbf) : 'Sin fallas', a.fallas ? 'promedio (MTBF)' : 'en este turno')}${ficha('Por persona', n(a.ph), 'und por hora')}</div>
+    <div class="card"><h2>Producción acumulada</h2><div class="ley"><span><i style="background:var(--l1)"></i>Real</span><span><i class="ra"></i>Estándar</span></div><svg class="ac" id="ac${i}" role="img" aria-label="Producción acumulada ${n(a.real)} de ${n(a.std)} unidades estándar"></svg></div>
+    <div class="card"><h2>Unidades por hora</h2><div class="horas"><span class="ref" style="bottom:${est / mx * 100}%">Estándar ${n(est)}</span>${hs.map(([q, v]) => `<div data-tip="${q}:00, ${n(v)} und" tabindex="0"><i style="height:${v / mx * 100}%"></i></div>`).join('')}</div><div class="ejes">${hs.map(x => `<span>${x[0]}</span>`).join('')}</div></div>
+    <div class="card"><h2>En qué se fue el tiempo</h2><div class="pila">${tiempo.filter(x => x[1] > 0).map(([q, v, c]) => `<i style="flex:${v} 0 0;background:var(--${c})" data-tip="${q}: ${n(v)} min" tabindex="0"></i>`).join('')}</div><ul class="des">${tiempo.map(([q, v, c]) => `<li><i style="background:var(--${c})"></i><span>${q}</span><b>${n(v)} min</b><small>${Math.round(v / tot * 100)}%</small></li>`).join('')}</ul></div>
+    <div class="card"><h2>Paradas por motivo</h2><div class="par">${pm.slice(0, 6).map(x => filaParo(x, pm[0].min)).join('') || '<p class="s">Sin paradas registradas.</p>'}</div></div>
+    ${ut.length ? `<div class="card"><h2>OEE de los últimos turnos</h2>${columnas(ut.map(x => [diaMes(x.inicio), OEE.calcular(x, x.fin).oee, `${x.turno} ${diaMes(x.inicio)}`]))}</div>` : ''}
+    <div class="card"><h2>Últimos registros</h2><ul class="lista">${act.map(([ts, d, q]) => `<li><time>${OEE.hora(ts)}</time><span>${h(d)}</span><small>${h(q)}</small></li>`).join('') || '<li>Todavía no hay registros.</li>'}</ul></div></div></section>`;
+  }).join('');
+  for (const g of graf) acumulado(...g);
+}
+function columnas(d) {
+  const m = metas().oee, top = Math.max(1, ...d.map(x => x[1])) * 1.12;
+  return `<div class="cols"><span class="ref" style="bottom:${m / top}%">Meta ${m}%</span>${d.map(([e, v, q]) => `<div data-tip="${h(q)}: ${pc(v)}, ${nivel(v, m)[0].toLowerCase()}" tabindex="0"><b>${Math.round(v * 100)}</b><i class="${nivel(v, m)[1]}" style="height:${v / top * 100}%"></i></div>`).join('')}</div><div class="ejes">${d.map(x => `<span>${h(x[0])}</span>`).join('')}</div>`;
+}
+function acumulado(id, s, a, f) {
+  const svg = $('#' + id), W = svg.clientWidth, H = 170, top = Math.max(a.std, a.real, 1), x = ts => 44 + (Math.min(Math.max(ts, s.inicio), f) - s.inicio) / Math.max(1, f - s.inicio) * (W - 54), y = v => 10 + (1 - v / top) * (H - 34);
+  let q = 0, d = `M${x(s.inicio)} ${y(0)}`; for (const r of [...s.prod].sort((m, k) => m.ts - k.ts)) { d += `H${x(r.ts)}`; q += r.u; d += `V${y(q)}`; } d += `H${x(f)}`;
+  const k = v => v >= 10000 ? Math.round(v / 1000) + 'K' : n(v);
+  svg.innerHTML = [0, .5, 1].map(v => `<path d="M44 ${y(top * v)}H${W - 10}" stroke="var(--lin)"/><text x="38" y="${y(top * v) + 4}" text-anchor="end">${k(top * v)}</text>`).join('') + `<path d="${d}V${y(0)}Z" fill="var(--l1)" opacity=".12"/><path d="M${x(s.inicio)} ${y(0)}L${x(f)} ${y(a.std)}" stroke="var(--sua)" stroke-width="1.5" stroke-dasharray="6 4"/><path d="${d}" fill="none" stroke="var(--l1)" stroke-width="2"/><circle cx="${x(f)}" cy="${y(q)}" r="4.5" fill="var(--l1)" stroke="var(--sup)" stroke-width="2"/><text x="44" y="${H - 6}">${OEE.hora(s.inicio)}</text><text x="${W - 10}" y="${H - 6}" text-anchor="end">${OEE.hora(f)}</text>`;
 }
 function parosPor(ts, t) {
   const m = {}; for (const s of ts) for (const p of s.paros) m[p.motivo] = (m[p.motivo] || 0) + OEE.minutosParo(p, s, t);
@@ -178,18 +226,22 @@ function fechas() {
   const hoy = OEE.fecha(ahora()), r = d => OEE.fecha(ahora() - d * 86400000);
   return { hoy: [hoy, hoy], 7: [r(6), hoy], 30: [r(29), hoy], todo: ['', ''], x: [fil.desde || '', fil.hasta || ''] }[fil.p];
 }
-const consulta = () => { const [d, a] = fechas(), q = new URLSearchParams(); if (d) q.set('desde', d); if (a) q.set('hasta', a); if (fil.linea) q.set('linea', fil.linea); return q; };
+const consulta = () => { const [d, a] = fechas(), q = new URLSearchParams(); if (d) q.set('desde', d); if (a) q.set('hasta', a); if (fil.linea && base.cfg.lineas.length > 1) q.set('linea', fil.linea); return q; };
 async function pintarHist() {
   const [d, a] = fechas();
   app.innerHTML = `<div class="cab2"><h1>Historial</h1><a class="btn pri" href="/api/excel?${consulta()}">Descargar Excel</a></div>
   <div class="pre">${[['hoy', 'Hoy'], ['7', '7 días'], ['30', '30 días'], ['todo', 'Todo']].map(([k, t]) => `<button data-a="per" data-v="${k}" aria-pressed="${fil.p === k}">${t}</button>`).join('')}</div>
-  <div class="fil"><label>Desde<input type="date" id="desde" value="${h(d)}"></label><label>Hasta<input type="date" id="hasta" value="${h(a)}"></label><label>Línea<select id="flinea"><option value="">Todas</option>${ops(base.cfg.lineas, fil.linea)}</select></label></div><div id="res"><p class="vacio">Cargando…</p></div>`;
+  <div class="fil"><label>Desde<input type="date" id="desde" value="${h(d)}"></label><label>Hasta<input type="date" id="hasta" value="${h(a)}"></label><label ${base.cfg.lineas.length < 2 ? 'hidden' : ''}>Línea<select id="flinea"><option value="">Todas</option>${ops(base.cfg.lineas, fil.linea)}</select></label></div><div id="res"><p class="vacio">Cargando…</p></div>`;
   try { hist = await api('GET', 'turnos?' + consulta()); } catch (e) { if ($('#res')) $('#res').innerHTML = `<p class="vacio">${h(e.message)}</p>`; return; }
   const res = $('#res'); if (!res) return;
   if (!hist.length) { res.innerHTML = '<div class="vacio"><p style="margin-bottom:12px">No hay turnos cerrados en este periodo.</p><button data-a="per" data-v="todo">Ver todo el historial</button></div>'; return; }
   const T = OEE.total(hist, 0), pp = parosPor(hist, 0).slice(0, 10);
-  res.innerHTML = `<div class="kpi">${[['OEE', pc(T.oee)], ['Disponibilidad', pc(T.D)], ['Rendimiento', pc(T.R)], ['Calidad', pc(T.C)], ['Unidades', n(T.real)], ['Merma', n(T.merma)]].map(([t, v]) => `<div><small>${t}</small><b>${v}</b></div>`).join('')}</div>
-  <div class="gra"><section><h2>OEE por día</h2><div class="ley" id="ley"></div><svg id="tend" role="img" aria-label="OEE por día y línea; los valores están en la tabla de turnos"></svg></section>
+  const pt = [...new Set(hist.map(s => s.turno))].map(k => { const g = hist.filter(s => s.turno === k); return [k, OEE.total(g, 0).oee, `${k}, ${g.length} turno(s)`]; });
+  const pd = [...new Set(hist.map(s => OEE.fecha(s.inicio)))].sort().slice(-12).map(d => [d.slice(8) + '/' + d.slice(5, 7), hist.reduce((q, s) => q + (OEE.fecha(s.inicio) === d ? s.prod.reduce((w, r) => w + r.u, 0) : 0), 0)]), mp = Math.max(1, ...pd.map(x => x[1]));
+  res.innerHTML = `<div class="card" style="margin:16px 0 12px">${cuatro(T)}</div>
+  <div class="fichas" style="margin-bottom:24px">${ficha('Producción', n(T.real), 'unidades')}${ficha('Merma', n(T.merma), pc(1 - (T.C || 1)) + ' del total')}${ficha('Paradas', horas(T.paro), `en ${hist.length} turno(s)`)}${ficha('Promedio', n(T.real / hist.length), 'und por turno')}</div>
+  <div class="gra"><section><h2>OEE por turno</h2>${columnas(pt)}</section><section><h2>Unidades por día</h2><div class="horas">${pd.map(([q, v]) => `<div data-tip="${q}: ${n(v)} und" tabindex="0"><i style="height:${v / mp * 100}%"></i></div>`).join('')}</div><div class="ejes">${pd.map(x => `<span>${x[0]}</span>`).join('')}</div></section></div>
+  <div class="gra"><section><h2>OEE por día</h2><div class="ley" id="ley" ${base.cfg.lineas.length < 2 ? 'hidden' : ''}></div><svg id="tend" role="img" aria-label="OEE por día y línea; los valores están en la tabla de turnos"></svg></section>
   <section><h2>Minutos perdidos por motivo</h2><div class="par">${pp.map(x => filaParo(x, pp[0].min)).join('') || '<p>Sin paradas registradas.</p>'}</div></section></div>
   <h2>Turnos</h2><div class="scroll"><table class="stack"><thead><tr><th>Fecha</th><th>Línea</th><th>Turno</th><th class="n">Unidades</th><th class="n">Merma</th><th class="n">Paradas</th><th class="n">Disp.</th><th class="n">Rend.</th><th class="n">Calidad</th><th class="n">OEE</th><th></th></tr></thead><tbody>${hist.slice().reverse().map(s => { const b = OEE.calcular(s, s.fin);
     return `<tr>${[['Fecha', OEE.fecha(s.inicio).split('-').reverse().join('/')], ['Línea', nom('lineas', s.linea)], ['Turno', s.turno]].map(([l, v]) => `<td data-l="${l}">${h(v)}</td>`).join('')}${[['Unidades', n(b.real)], ['Merma', n(b.merma)], ['Paradas', n(b.paro) + ' min'], ['Disp.', pc(b.D)], ['Rend.', pc(b.R)], ['Calidad', pc(b.C)], ['OEE', pc(b.oee)]].map(([l, v]) => `<td class="n" data-l="${l}">${v}</td>`).join('')}<td><button class="men" data-a="corregir" data-v="${h(s.id)}">Corregir</button></td></tr>`; }).join('')}</tbody></table></div>`;
@@ -207,7 +259,7 @@ function tendencia() {
   vals.forEach((v, i) => { const c = color(ls[i].id); g += `<path d="${v.map(([d, o], j) => (j ? 'L' : 'M') + x(d) + ' ' + y(o)).join('')}" fill="none" stroke="${c}" stroke-width="2"/>` + v.map(([d, o]) => `<g data-tip="${h(ls[i].nombre)}, ${f(d)}: ${pc(o)}" tabindex="0"><circle cx="${x(d)}" cy="${y(o)}" r="16" fill="transparent"/><circle cx="${x(d)}" cy="${y(o)}" r="5" fill="${c}" stroke="var(--bg)" stroke-width="2"/></g>`).join(''); });
   svg.innerHTML = g; $('#ley').innerHTML = ls.map(l => `<span><i style="background:${color(l.id)}"></i>${h(l.nombre)}</span>`).join('');
 }
-addEventListener('resize', () => vista === 'hist' && tendencia());
+addEventListener('resize', () => { if (vista === 'hist') tendencia(); else if (yo && base && vista === 'vivo') pintar(); });
 
 function corregir(id) {
   const s = hist.find(x => x.id === id), reg = [...s.prod.map(r => [r, `Producción ${n(r.u)} und`]), ...s.merma.map(r => [r, `Merma ${n(r.u)} und`]), ...s.paros.map(r => [r, `${nom('motivos', r.motivo)} ${n(OEE.minutosParo(r, s, s.fin))} min`])];
@@ -224,7 +276,7 @@ async function corrige(id, tipo, datos) { await api('POST', 'registro', { id: ui
 // --- Ajustes ---
 let cfg, usuarios = [];
 async function pintarAj() {
-  cfg = JSON.parse(JSON.stringify(base.cfg)); app.innerHTML = '<p class="vacio">Cargando…</p>';
+  cfg = JSON.parse(JSON.stringify(base.cfg)); cfg.metas = { D: 90, R: 95, C: 99, ...cfg.metas }; app.innerHTML = '<p class="vacio">Cargando…</p>';
   try { usuarios = await api('GET', 'usuarios'); } catch (e) { app.innerHTML = `<p class="vacio">${h(e.message)}</p>`; return; }
   if (vista === 'aj') dibujaAj();
 }
@@ -232,7 +284,7 @@ const item = (k, x, i, mas = '') => `<div class="it"><input type="checkbox" id="
 function dibujaAj() {
   app.innerHTML = `<div class="cab2"><h1>Ajustes</h1><button class="pri" data-a="guardarcfg">Guardar ajustes</button></div><p style="margin-bottom:24px">Desmarca lo que ya no se usa: desaparece para los operarios y se conserva en el historial.</p><div class="aj">
   <section><h2>Usuarios</h2><ul class="lista">${usuarios.map(u => `<li><span>${h(u.nombre)}<br><small>${h(u.usuario)}, ${u.rol}${u.activo ? '' : ', inactivo'}</small></span><button class="men" data-a="usuario" data-v="${h(u.id)}">Editar</button></li>`).join('')}</ul><button data-a="usuario">Agregar usuario</button></section>
-  <section><h2>Metas y turnos</h2><div class="dos"><label>Meta de OEE (%)<input id="meta" type="number" min="1" max="100" value="${cfg.meta}"></label><label>Turnos, separados por coma<input id="turnos" value="${h(cfg.turnos.join(', '))}"></label></div><label>Cantidades rápidas, separadas por coma<input id="cants" value="${h(cfg.cantidades.join(', '))}"></label>
+  <section><h2>Metas y turnos</h2><div class="dos">${[['oee', 'OEE', cfg.meta], ['D', 'disponibilidad', cfg.metas.D], ['R', 'rendimiento', cfg.metas.R], ['C', 'calidad', cfg.metas.C]].map(([k, t, v]) => `<label>Meta de ${t} (%)<input id="meta${k}" type="number" min="1" max="100" step="any" value="${v}"></label>`).join('')}<label>Turnos, separados por coma<input id="turnos" value="${h(cfg.turnos.join(', '))}"></label></div><label>Cantidades rápidas, separadas por coma<input id="cants" value="${h(cfg.cantidades.join(', '))}"></label>
   <h2 style="margin-top:20px">Líneas</h2>${cfg.lineas.map((x, i) => item('lineas', x, i)).join('')}<button data-a="nuevo" data-v="lineas">Agregar línea</button></section>
   <section><h2>Productos y velocidad estándar</h2><p class="s">Unidades por minuto en cada línea. Un cambio aplica a los turnos que se abran después.</p>${cfg.productos.map((x, i) => item('productos', x, i, cfg.lineas.filter(l => l.activo).map(l => `<label>${h(l.nombre)}<input type="number" min="0.1" step="any" id="v${i}${h(l.id)}" data-k="productos" data-i="${i}" data-v="${h(l.id)}" value="${x.vel[l.id]}"></label>`).join(''))).join('')}<button data-a="nuevo" data-v="productos">Agregar producto</button></section>
   <section><h2>Motivos de parada</h2>${Object.entries(OEE.TIPOS).map(([t, tt]) => `<h3>${tt}</h3>${cfg.motivos.map((x, i) => x.tipo === t ? item('motivos', x, i) : '').join('')}<button data-a="nuevo" data-v="motivos" data-t="${t}">Agregar motivo</button>`).join('')}</section></div>`;
@@ -240,7 +292,8 @@ function dibujaAj() {
 app.addEventListener('input', e => {
   const d = e.target.dataset, v = e.target;
   if (d.k) { const x = cfg[d.k][d.i]; if (d.v) x.vel[d.v] = +v.value; else x[d.c] = d.c === 'activo' ? v.checked : v.value; }
-  else if (v.id === 'meta') cfg.meta = +v.value;
+  else if (v.id === 'metaoee') cfg.meta = +v.value;
+  else if (/^meta[DRC]$/.test(v.id)) cfg.metas[v.id[4]] = +v.value;
   else if (v.id === 'turnos') cfg.turnos = v.value.split(',').map(x => x.trim()).filter(Boolean);
   else if (v.id === 'cants') cfg.cantidades = v.value.split(',').map(x => x.trim()).filter(Boolean).map(Number);
 });
