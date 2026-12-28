@@ -25,7 +25,7 @@ Los totales suman primero y dividen después, como la fila de totales del Excel.
 
 ## Sin conexión
 
-Los registros quedan en el celular y se envían solos al volver la señal, sin duplicarse. La app se puede cerrar y volver a abrir sin conexión.
+Los registros quedan en el celular y se envían solos al volver la señal, sin duplicarse. La app pide el PIN cada vez que se abre (y tras 2 minutos en segundo plano), así que sin conexión no conviene cerrarla: para volver a entrar hace falta señal.
 
 ## Pruebas
 
