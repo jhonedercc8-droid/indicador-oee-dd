@@ -5,7 +5,7 @@ App web para registrar desde el celular la producción, merma y paradas de la l�
 ## Publicación en Vercel
 
 - `public/` es la app y `api/` es una sola función que guarda todo en Postgres (Neon, desde Storage en Vercel).
-- Cada cambio en la rama `main` se publica solo.
+- Para que cada cambio en `main` se publique solo, conecta el repositorio en Vercel: Settings > Git.
 - Variables: `DATABASE_URL` (la crea Neon al conectarse al proyecto) y `CODIGO_INICIAL` (código para crear el primer supervisor).
 - Las tablas y los datos de arranque se crean solos en el primer uso.
 - El tablero se actualiza cada 5 segundos.
