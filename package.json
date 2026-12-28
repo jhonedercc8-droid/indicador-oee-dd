@@ -1,16 +1,16 @@
 {
   "name": "indicador-oee-dd",
   "version": "1.0.0",
-  "main": "server.js",
   "scripts": {
     "test": "node --test",
-    "start": "node server.js"
+    "local": "node lib/local.js"
   },
   "dependencies": {
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "pg": "^8.23.1"
   },
   "private": true,
   "engines": {
-    "node": ">=22.13"
+    "node": "22.x"
   }
 }

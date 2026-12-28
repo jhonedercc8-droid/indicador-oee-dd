@@ -6,7 +6,7 @@ const uid = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toS
 const lee = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const pon = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 let yo = lee('yo', null), base = lee('estado', null), cola = lee('cola', []), malos = lee('malos', []);
-let vista = 'vivo', linea = lee('linea', null), desfase = 0, enLinea = false, es = null, enviando = false, hist = [], fil = lee('filtro', { p: '30', linea: '' });
+let vista = 'vivo', linea = lee('linea', null), desfase = 0, enLinea = false, enviando = false, hist = [], fil = lee('filtro', { p: '30', linea: '' });
 const ahora = () => Date.now() + desfase;
 const mia = () => cola.filter(o => o.uid === yo?.id);
 const nom = (k, id) => base.cfg[k].find(x => x.id === id)?.nombre ?? id;
@@ -50,28 +50,30 @@ async function enviar() {
   try {
     let op;
     while ((op = mia()[0])) {
-      try { await api('POST', 'registro', op); }
+      envios++; let nuevo;
+      try { nuevo = await api('POST', 'registro', op); }
       catch (e) {
         if (e.red || e.codigo === 429) { enLinea = false; break; }
         if (e.codigo === 401) { aviso('Tu sesión venció. Ingresa otra vez para enviar lo pendiente'); yo = null; pon('yo', null); break; }
         malos.push({ ...op, error: e.message }); pon('malos', malos); aviso('No se aceptó un registro: ' + e.message);
       }
-      // Lo enviado se refleja en la copia local hasta que llegue el estado del servidor
-      const i = base.abiertos.findIndex(s => s.id === op.turnoId);
-      if (!malos.some(m => m.id === op.id)) try { const s = OEE.aplicar(base.abiertos[i], op, ctx()); i < 0 ? base.abiertos.push(s) : base.abiertos.splice(i, 1, s); base.abiertos = base.abiertos.filter(x => !x.fin); } catch {}
+      if (nuevo) recibir(nuevo);
       cola = cola.filter(o => o.id !== op.id); pon('cola', cola);
     }
   } finally { enviando = false; pintar(); }
 }
-function conectar() {
-  es?.close(); if (!yo) return;
-  es = new EventSource('/api/vivo');
-  es.onmessage = e => { base = JSON.parse(e.data); desfase = base.ahora - Date.now(); enLinea = true; pon('estado', base); pintar(); enviar(); };
-  es.onerror = () => { enLinea = false; pintarCab(); if (es.readyState === 2) { es = null; } };
+// Consulta periódica: el tablero cada 5 s (10 s sin turno abierto) y los operarios cada 20 s
+let envios = 0, reloj, pedido = 0;
+const recibir = e => { base = e; desfase = e.ahora - Date.now(); enLinea = true; pon('estado', e); };
+async function conectar() {
+  clearTimeout(reloj); if (!yo || document.hidden) return;
+  const n = envios, id = ++pedido;
+  try { const e = await api('GET', 'estado'); if (id !== pedido) return; if (n === envios && !enviando) { recibir(e); pintar(); } else enLinea = true; if (cola.length) enviar(); }
+  catch (e) { if (id !== pedido) return; enLinea = false; if (e.codigo === 401) { yo = null; pon('yo', null); entrada = ''; return pintar(); } pintarCab(); }
+  reloj = setTimeout(conectar, !enLinea ? 8000 : yo.rol !== 'supervisor' ? 20000 : base?.abiertos.length ? 5000 : 10000);
 }
-setInterval(() => { if (yo && !es) conectar(); if (yo && cola.length) enviar(); }, 8000);
-addEventListener('online', () => { conectar(); enviar(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && yo) conectar(); });
+addEventListener('online', () => conectar());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) conectar(); });
 
 // --- Piezas ---
 function dona(v, meta) {
@@ -108,7 +110,7 @@ function pintarEntrada() {
   const clave = configurado ? 'e' : 'c'; if (entrada === clave && $('#fEntrar')) return; entrada = clave;
   app.innerHTML = `<div class="portada"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="36" fill="none" stroke="#eebb8b" stroke-width="44"/><path d="M60 7c14-3 24 6 35 14 12 9 19 24 17 40-1 15-9 27-21 37-10 9-20 15-33 13-15-1-27-7-36-19C12 81 6 71 8 57c2-15 8-27 20-36 10-8 19-12 32-14Z" fill="#da1884"/><circle cx="60" cy="60" r="15" style="fill:var(--bg)"/><g stroke-width="4" stroke-linecap="round">${[['#fff', 30, 40, 25], ['#ff671f', 52, 22, 100], ['#fff', 82, 32, 60], ['#ff671f', 96, 58, 10], ['#fff', 86, 84, 130], ['#ff671f', 58, 96, 40], ['#fff', 32, 82, 80], ['#ff671f', 22, 60, 120]].map(([c, x, y, r]) => `<path d="M-4 0h8" stroke="${c}" transform="translate(${x} ${y}) rotate(${r})"/>`).join('')}</g></svg>
   <h1>Indicador OEE DD</h1><form id="fEntrar" data-f="${configurado ? 'entrar' : 'configurar'}">
-  ${configurado ? '' : '<p>Crea la cuenta del supervisor. El código aparece en la ventana del servidor.</p><label>Código<input id="codigo" name="codigo" inputmode="numeric" required autocomplete="off"></label><label>Tu nombre<input id="nombre" name="nombre" required maxlength="60"></label>'}
+  ${configurado ? '' : '<p>Crea la cuenta del supervisor. Usa el código inicial que recibiste al publicar la app.</p><label>Código<input id="codigo" name="codigo" inputmode="numeric" required autocomplete="off"></label><label>Tu nombre<input id="nombre" name="nombre" required maxlength="60"></label>'}
   <label>Usuario<input id="usuario" name="usuario" required autocapitalize="none" autocomplete="username" value="${h(lee('usuario', ''))}"></label>
   <label>PIN${configurado ? '' : ' (6 números o más)'}<input id="pin" name="pin" type="password" inputmode="numeric" required autocomplete="${configurado ? 'current' : 'new'}-password"></label>
   <p class="err" role="alert"></p><button class="pri gran">${configurado ? 'Ingresar' : 'Crear cuenta'}</button></form></div>`;
@@ -257,7 +259,7 @@ const acc = {
   salir: async () => {
     if (mia().length) return aviso('Hay registros por enviar. Espera la conexión antes de salir');
     try { await api('POST', 'salir', {}); } catch (e) { if (e.red) return aviso('Sin conexión: no se pudo cerrar la sesión'); }
-    es?.close(); es = null; yo = null; base = null; hist = []; pon('yo', null); pon('estado', null); entrada = ''; pintar();
+    clearTimeout(reloj); yo = null; base = null; hist = []; pon('yo', null); pon('estado', null); entrada = ''; pintar();
   },
   abrir: () => abrirDlg(`<h2 style="margin-bottom:14px">Iniciar turno en ${h(nom('lineas', linea))}</h2><form data-f="abrir"><div class="dos"><label>Turno<select id="fturno" name="turno">${opt(lee('turno', ''))}</select></label><label>Producto<select id="fprod" name="producto">${ops(base.cfg.productos.filter(p => p.activo))}</select></label><label>Hora de inicio<input id="fini" type="time" name="inicio" required value="${OEE.hora(ahora())}"></label><label>Personas<input id="fper" type="number" inputmode="numeric" name="personas" min="1" required></label></div>${pie('Iniciar')}</form>`),
   sumar: v => { const s = deLinea(linea), { op } = registrar(s.id, 'prod', { u: +v }); aviso(`+${v} und registradas`, 'Deshacer', () => registrar(s.id, 'borrar', { item: op.id })); },

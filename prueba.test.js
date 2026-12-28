@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert');
-const O = require('./public/oee.js'), { config: cfg, turnos } = require('./inicial.js');
+const O = require('./public/oee.js'), { config: cfg, turnos } = require('./lib/inicial.js');
 const T0 = Date.parse('2026-01-05T07:00:00-05:00'), ctx = (min, sup) => ({ cfg, nombre: 'Ana', supervisor: sup, ahora: T0 + min * O.MIN });
 const op = (tipo, min, d) => ({ id: tipo + min + JSON.stringify(d || ''), turnoId: 't1', tipo, ts: T0 + min * O.MIN, ...d });
 const abrir = () => O.aplicar(undefined, op('inicio', 0, { linea: 'l1', turno: 'TARDE', producto: 'donas', personas: 4, inicio: T0 }), ctx(0));
